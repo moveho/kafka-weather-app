@@ -11,6 +11,12 @@
     *   **윈도우 집계**: 10초 단위로 데이터를 묶어서 통계를 냅니다 (Windowing).
     *   **이상 감지**: 이전 온도와 현재 온도의 차이가 5도 이상일 경우 경고를 발생시킵니다.
 
+## 🎨 아키텍처 시각화 (Architecture Deep Dive)
+
+이 프로젝트의 데이터 흐름과 내부 동작 원리를 시각적으로 학습할 수 있는 인터랙티브 페이지를 제공합니다. Producer에서 Kafka를 거쳐 Faust Processor가 상태(State)를 업데이트하는 과정을 애니메이션으로 확인해보세요.
+
+👉 **[아키텍처 시뮬레이션 보기](./docs/index.html)** (GitHub Pages 배포 시 웹에서 바로 확인 가능)
+
 ## 🛠️ 필수 조건 (Prerequisites)
 
 *   **Docker & Docker Compose**: Kafka와 Zookeeper 실행을 위해 필요합니다.
