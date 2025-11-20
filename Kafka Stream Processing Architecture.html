@@ -1,0 +1,736 @@
+<!DOCTYPE html>
+<html lang="ko">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kafka + Faust Real-Time Data Pipeline Deep Dive</title>
+    <style>
+        /* --- 기본 테마 설정 --- */
+        :root {
+            --producer-color: #4CAF50;
+            /* Green */
+            --kafka-color: #2196F3;
+            /* Blue */
+            --processor-color: #FF9800;
+            /* Orange */
+            --bg-color: #f4f5f7;
+            --text-color: #333;
+            --code-bg: #2d2d2d;
+            --white: #ffffff;
+            --border: #e1e4e8;
+            --success: #28a745;
+            --warning: #ffc107;
+            --danger: #dc3545;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            line-height: 1.6;
+            height: 100vh;
+            overflow: hidden;
+            /* 전체 스크롤 방지 */
+        }
+
+        /* --- 레이아웃 --- */
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            padding: 20px;
+        }
+
+        header {
+            text-align: center;
+            margin-bottom: 20px;
+            flex-shrink: 0;
+        }
+
+        header h1 {
+            font-size: 2rem;
+            color: #2c3e50;
+            margin-bottom: 5px;
+        }
+
+        header p {
+            color: #7f8c8d;
+        }
+
+        /* --- 네비게이션 --- */
+        nav {
+            display: flex;
+            justify-content: center;
+            gap: 15px;
+            margin-bottom: 20px;
+        }
+
+        .nav-btn {
+            padding: 10px 25px;
+            border: 2px solid transparent;
+            background: var(--white);
+            border-radius: 30px;
+            cursor: pointer;
+            font-weight: 700;
+            color: #555;
+            transition: all 0.3s;
+            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.05);
+        }
+
+        .nav-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 10px rgba(0, 0, 0, 0.1);
+        }
+
+        .nav-btn[data-target="producer"].active {
+            background: var(--producer-color);
+            color: white;
+            border-color: var(--producer-color);
+        }
+
+        .nav-btn[data-target="broker"].active {
+            background: var(--kafka-color);
+            color: white;
+            border-color: var(--kafka-color);
+        }
+
+        .nav-btn[data-target="processor"].active {
+            background: var(--processor-color);
+            color: white;
+            border-color: var(--processor-color);
+        }
+
+        /* --- 메인 콘텐츠 (Grid) --- */
+        main {
+            display: grid;
+            grid-template-columns: 1.2fr 1fr;
+            /* 시각화 : 설명 */
+            gap: 20px;
+            flex-grow: 1;
+            min-height: 0;
+            background: var(--white);
+            border-radius: 15px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1);
+            overflow: hidden;
+        }
+
+        /* --- 좌측: 아키텍처 다이어그램 --- */
+        .visual-zone {
+            background: #f8f9fa;
+            position: relative;
+            overflow: hidden;
+            border-right: 1px solid var(--border);
+        }
+
+        .diagram-container {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            transform-origin: center;
+        }
+
+        /* 노드 스타일 */
+        .node {
+            position: absolute;
+            width: 140px;
+            padding: 15px;
+            background: var(--white);
+            border: 3px solid #ddd;
+            border-radius: 12px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            text-align: center;
+            font-size: 0.9rem;
+            font-weight: bold;
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.1);
+            z-index: 10;
+            transition: all 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+
+        .node svg {
+            width: 32px;
+            height: 32px;
+            margin-bottom: 8px;
+        }
+
+        .node.producer {
+            border-color: var(--producer-color);
+            top: 100px;
+            left: 50px;
+        }
+
+        .node.kafka {
+            border-color: var(--kafka-color);
+            top: 100px;
+            left: 350px;
+            width: 160px;
+            height: 160px;
+            justify-content: center;
+        }
+
+        .node.processor {
+            border-color: var(--processor-color);
+            top: 350px;
+            left: 350px;
+        }
+
+        .node.state-store {
+            border-color: #9C27B0;
+            top: 350px;
+            left: 600px;
+            border-style: dashed;
+        }
+
+        .node.log-output {
+            border-color: #607D8B;
+            top: 500px;
+            left: 350px;
+            width: 200px;
+            min-height: 60px;
+            background: #263238;
+            color: #fff;
+            border: none;
+            font-family: monospace;
+            font-size: 0.75rem;
+            text-align: left;
+            align-items: flex-start;
+        }
+
+        /* 노드 하이라이트 효과 */
+        .node.active {
+            transform: scale(1.1);
+            box-shadow: 0 0 20px rgba(0, 0, 0, 0.2);
+        }
+
+        .node.producer.active {
+            background-color: #e8f5e9;
+        }
+
+        .node.kafka.active {
+            background-color: #e3f2fd;
+        }
+
+        .node.processor.active {
+            background-color: #fff3e0;
+        }
+
+        /* 내부 요소 (Kafka Topic 등) */
+        .topic-box {
+            width: 90%;
+            background: rgba(33, 150, 243, 0.1);
+            border: 1px solid var(--kafka-color);
+            border-radius: 4px;
+            margin-top: 5px;
+            font-size: 0.7rem;
+            padding: 4px;
+            color: var(--kafka-color);
+        }
+
+        /* 연결선 (SVG) */
+        .connections {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 5;
+        }
+
+        .conn-line {
+            fill: none;
+            stroke: #cbd5e0;
+            stroke-width: 3;
+            stroke-dasharray: 10;
+            opacity: 0.5;
+        }
+
+        /* 데이터 패킷 애니메이션 */
+        .packet {
+            position: absolute;
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: red;
+            z-index: 20;
+            opacity: 0;
+            offset-path: path("M0,0");
+            /* JS로 동적 할당 */
+        }
+
+        .packet.animate {
+            animation: flow 1.5s linear forwards;
+            opacity: 1;
+        }
+
+        @keyframes flow {
+            to {
+                offset-distance: 100%;
+            }
+        }
+
+        /* 컨트롤 패널 */
+        .control-panel {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(255, 255, 255, 0.9);
+            padding: 10px 20px;
+            border-radius: 30px;
+            box-shadow: 0 5px 15px rgba(0, 0, 0, 0.1);
+            display: flex;
+            gap: 10px;
+            align-items: center;
+            z-index: 100;
+        }
+
+        .play-btn {
+            width: 50px;
+            height: 50px;
+            border-radius: 50%;
+            border: none;
+            background: #2c3e50;
+            color: white;
+            cursor: pointer;
+            font-size: 1.2rem;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            transition: 0.2s;
+        }
+
+        .play-btn:hover {
+            transform: scale(1.1);
+            background: #34495e;
+        }
+
+        .status-text {
+            font-weight: bold;
+            color: #2c3e50;
+            min-width: 200px;
+            text-align: center;
+        }
+
+        /* --- 우측: 설명 콘텐츠 --- */
+        .content-zone {
+            padding: 30px;
+            overflow-y: auto;
+            background: #fff;
+        }
+
+        .section {
+            display: none;
+            animation: fadeIn 0.4s ease-out;
+        }
+
+        .section.active {
+            display: block;
+        }
+
+        h2 {
+            border-bottom: 3px solid #eee;
+            padding-bottom: 10px;
+            margin-bottom: 20px;
+            color: #2c3e50;
+        }
+
+        .badge {
+            padding: 3px 8px;
+            border-radius: 4px;
+            font-size: 0.75rem;
+            vertical-align: text-top;
+            margin-left: 8px;
+        }
+
+        .badge-py {
+            background: #3776ab;
+            color: white;
+        }
+
+        .badge-kafka {
+            background: #000;
+            color: white;
+        }
+
+        .badge-faust {
+            background: #FF9800;
+            color: white;
+        }
+
+        /* 코드 블록 */
+        .code-snippet {
+            background: var(--code-bg);
+            color: #f8f8f2;
+            padding: 15px;
+            border-radius: 8px;
+            font-family: 'Consolas', monospace;
+            font-size: 0.9rem;
+            margin: 15px 0;
+            border-left: 5px solid;
+        }
+
+        .code-snippet.producer {
+            border-color: var(--producer-color);
+        }
+
+        .code-snippet.processor {
+            border-color: var(--processor-color);
+        }
+
+        .var {
+            color: #ff79c6;
+        }
+
+        .func {
+            color: #8be9fd;
+        }
+
+        .str {
+            color: #f1fa8c;
+        }
+
+        .comment {
+            color: #6272a4;
+            font-style: italic;
+        }
+
+        /* 전문가 팁 박스 */
+        .expert-tip {
+            background: #f0f7ff;
+            border-left: 4px solid #2196F3;
+            padding: 15px;
+            margin-top: 20px;
+            border-radius: 0 8px 8px 0;
+        }
+
+        .expert-tip h4 {
+            margin-bottom: 8px;
+            color: #0d47a1;
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+
+        @keyframes fadeIn {
+            from {
+                opacity: 0;
+                transform: translateY(10px);
+            }
+
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="container">
+        <header>
+            <h1>🌡️ Kafka Stream Processing Architecture</h1>
+            <p>Producer → Kafka → Faust Processor 실시간 데이터 파이프라인 심층 분석</p>
+        </header>
+
+        <nav>
+            <button class="nav-btn active" data-target="producer" onclick="switchTab('producer')">1. Producer
+                (생성)</button>
+            <button class="nav-btn" data-target="broker" onclick="switchTab('broker')">2. Kafka (중계)</button>
+            <button class="nav-btn" data-target="processor" onclick="switchTab('processor')">3. Processor (처리)</button>
+        </nav>
+
+        <main>
+            <section class="visual-zone">
+                <div class="diagram-container">
+                    <svg class="connections">
+                        <path id="path-prod-kafka" d="M 190 180 L 350 180" class="conn-line" />
+                        <path id="path-kafka-proc" d="M 430 260 L 430 350" class="conn-line" />
+                        <path id="path-proc-store" d="M 490 400 L 600 400" class="conn-line"
+                            style="stroke-dasharray: 5;" />
+                        <path id="path-proc-log" d="M 420 450 L 420 500" class="conn-line" />
+                    </svg>
+
+                    <div id="packet" class="packet"></div>
+
+                    <div id="node-prod" class="node producer">
+                        <svg viewBox="0 0 24 24" fill="#4CAF50">
+                            <path
+                                d="M12 2L2 12h3v8h14v-8h3L12 2zm0 5.5c1.38 0 2.5 1.12 2.5 2.5S13.38 12.5 12 12.5 9.5 11.38 9.5 10s1.12-2.5 2.5-2.5zM11 19v-6h2v6h-2z" />
+                        </svg>
+                        <strong>Producer</strong>
+                        <span style="font-size:0.75rem">producer.py</span>
+                    </div>
+
+                    <div id="node-kafka" class="node kafka">
+                        <svg viewBox="0 0 24 24" fill="#2196F3">
+                            <path
+                                d="M21 16.5c0 .38-.21.71-.53.88-.32.17-.66.17-.97 0l-6-3c-.32-.17-.53-.5-.53-.88V7.5c0-.38.21-.71.53-.88.32-.17.66-.17.97 0l6 3c.32.17.53.5.53.88v6zm-9-6c0 .38-.21.71-.53.88-.32.17-.66.17-.97 0l-6-3c-.32-.17-.53-.5-.53-.88V7.5c0-.38.21-.71.53-.88.32-.17.66-.17.97 0l6 3c.32.17.53.5.53.88v6z" />
+                        </svg>
+                        <strong>Kafka Broker</strong>
+                        <div class="topic-box">Topic: weather-readings</div>
+                    </div>
+
+                    <div id="node-proc" class="node processor">
+                        <svg viewBox="0 0 24 24" fill="#FF9800">
+                            <path
+                                d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z" />
+                        </svg>
+                        <strong>Faust Processor</strong>
+                        <span style="font-size:0.75rem">processor.py</span>
+                    </div>
+
+                    <div id="node-store" class="node state-store">
+                        <svg viewBox="0 0 24 24" fill="#9C27B0">
+                            <path
+                                d="M12 2C6.48 2 2 5.58 2 10s4.48 8 10 8 10-3.58 10-8-4.48-8-10-8zm0 14c-5.52 0-10-3.58-10-8s4.48-8 10-8 10 3.58 10 8-4.48 8-10 8z" />
+                        </svg>
+                        <strong>State Store</strong>
+                        <span style="font-size:0.7rem">RocksDB / Memory</span>
+                    </div>
+
+                    <div id="node-log" class="node log-output">
+                        <div style="border-bottom:1px solid #555; width:100%; margin-bottom:5px; padding-bottom:2px;">
+                            Console Log</div>
+                        <div id="log-text" style="color: #00e676;">Waiting for data...</div>
+                    </div>
+                </div>
+
+                <div class="control-panel">
+                    <button id="play-btn" class="play-btn" onclick="playSimulation()">▶</button>
+                    <div class="status-text" id="status-text">Ready to simulate</div>
+                </div>
+            </section>
+
+            <section class="content-zone">
+
+                <div id="content-producer" class="section active">
+                    <h2>1. Producer (producer.py) <span class="badge badge-py">Python</span></h2>
+                    <p>랜덤한 온도 데이터를 생성하여 Kafka 클러스터로 전송하는 진입점입니다. 데이터는 네트워크 전송 효율을 위해 JSON 문자열로 직렬화(Serialization)됩니다.
+                    </p>
+
+                    <div class="code-snippet producer">
+                        <span class="comment"># producer.py pseudocode</span><br>
+                        <span class="func">while</span> True:<br>
+                        &nbsp;&nbsp;temp = <span class="func">random.uniform</span>(20, 30) <span class="comment">#
+                            20~30도 생성</span><br>
+                        &nbsp;&nbsp;payload = {<span class="str">"temp"</span>: temp, <span class="str">"ts"</span>:
+                        <span class="func">time.time</span>()}<br>
+                        &nbsp;&nbsp;<span class="comment"># Kafka로 비동기 전송</span><br>
+                        &nbsp;&nbsp;producer.<span class="func">send</span>(<span class="str">'weather-readings'</span>,
+                        <span class="func">json.dumps</span>(payload))
+                    </div>
+
+                    <div class="expert-tip">
+                        <h4>💡 Expert Tip: 직렬화와 처리량</h4>
+                        <p>실무에서는 JSON 대신 <strong>Avro</strong>나 <strong>Protobuf</strong>를 사용하여 데이터 크기를 줄이고 스키마(Schema)
+                            유효성을 검증합니다. 또한, <code>batch.size</code>와 <code>linger.ms</code> 설정을 통해 데이터를 모아서 보내면 네트워크 부하를
+                            줄일 수 있습니다.</p>
+                    </div>
+                </div>
+
+                <div id="content-broker" class="section">
+                    <h2>2. Kafka Broker <span class="badge badge-kafka">Docker</span></h2>
+                    <p>프로듀서와 프로세서 사이의 강력한 버퍼 역할을 합니다. 메시지를 디스크에 영구 저장(Commit Log)하므로 컨슈머가 죽어도 데이터는 유실되지 않습니다.</p>
+
+                    <ul>
+                        <li><strong>Topic:</strong> <code>weather-readings</code> (데이터의 구분 카테고리)</li>
+                        <li><strong>Role:</strong> High-throughput 메시지 큐 및 스토리지</li>
+                    </ul>
+
+                    <div class="expert-tip">
+                        <h4>💡 Expert Tip: 파티션(Partition)</h4>
+                        <p>토픽은 여러 <strong>파티션</strong>으로 나뉩니다. 파티션 수만큼 Consumer(Faust Worker)를 병렬로 실행할 수 있어 처리 속도를 높일 수
+                            있습니다. 순서가 중요하다면 동일한 Key(예: 센서ID)를 사용해야 합니다.</p>
+                    </div>
+                </div>
+
+                <div id="content-processor" class="section">
+                    <h2>3. Processor (Faust) <span class="badge badge-faust">Stream Processing</span></h2>
+                    <p>Kafka Streams의 파이썬 버전인 Faust를 사용합니다. 단순 소비(Consumer)가 아니라, <strong>상태(State)</strong>를 유지하며 데이터를
+                        가공합니다.</p>
+
+                    <div class="code-snippet processor">
+                        <span class="comment"># processor.py logic</span><br>
+                        @app.agent(topic)<br>
+                        <span class="func">async def</span> process_readings(readings):<br>
+                        &nbsp;&nbsp;<span class="func">async for</span> event <span class="func">in</span> readings:<br>
+                        &nbsp;&nbsp;&nbsp;&nbsp;<span class="comment"># 1. State Store에서 이전 합계 조회</span><br>
+                        &nbsp;&nbsp;&nbsp;&nbsp;stats = stats_table[<span class="str">'global_avg'</span>]<br>
+                        &nbsp;&nbsp;&nbsp;&nbsp;<span class="comment"># 2. 실시간 평균 계산 (Windowing 개념)</span><br>
+                        &nbsp;&nbsp;&nbsp;&nbsp;stats.count += 1<br>
+                        &nbsp;&nbsp;&nbsp;&nbsp;stats.total += event.temp<br>
+                        &nbsp;&nbsp;&nbsp;&nbsp;<span class="comment"># 3. 테이블 업데이트 (RocksDB 저장)</span><br>
+                        &nbsp;&nbsp;&nbsp;&nbsp;stats_table[<span class="str">'global_avg'</span>] = stats
+                    </div>
+
+                    <div class="expert-tip">
+                        <h4>💡 Expert Tip: State Store & Changelog</h4>
+                        <p>Faust의 <code>Table</code>은 메모리뿐만 아니라 로컬 디스크(RocksDB)에 저장됩니다. 더 중요한 것은, 변경 사항이 Kafka의 내부
+                            <strong>Changelog Topic</strong>에 백업된다는 점입니다. 따라서 프로세서가 재시작되어도 Kafka에서 데이터를 다시 읽어 이전 상태(평균값
+                            등)를 완벽하게 복구합니다.</p>
+                    </div>
+                </div>
+
+            </section>
+        </main>
+    </div>
+
+    <script>
+        let currentTab = 'producer';
+        let isSimulating = false;
+
+        // 노드 및 요소 참조
+        const nodes = {
+            prod: document.getElementById('node-prod'),
+            kafka: document.getElementById('node-kafka'),
+            proc: document.getElementById('node-proc'),
+            store: document.getElementById('node-store'),
+            log: document.getElementById('node-log')
+        };
+        const packet = document.getElementById('packet');
+        const statusText = document.getElementById('status-text');
+        const logText = document.getElementById('log-text');
+
+        function switchTab(target) {
+            // 1. 버튼 상태 업데이트
+            document.querySelectorAll('.nav-btn').forEach(btn => {
+                btn.classList.remove('active');
+                if (btn.dataset.target === target) btn.classList.add('active');
+            });
+
+            // 2. 섹션 콘텐츠 업데이트
+            document.querySelectorAll('.section').forEach(sec => {
+                sec.classList.remove('active');
+            });
+            document.getElementById(`content-${target}`).classList.add('active');
+
+            currentTab = target;
+            resetVisuals();
+
+            // 탭별 초기 안내 문구
+            if (target === 'producer') statusText.innerText = "Waiting to produce data...";
+            else if (target === 'broker') statusText.innerText = "Broker waiting for messages...";
+            else statusText.innerText = "Processor ready to subscribe...";
+        }
+
+        function resetVisuals() {
+            Object.values(nodes).forEach(n => n.classList.remove('active'));
+            packet.classList.remove('animate');
+            packet.style.opacity = 0;
+        }
+
+        // --- 메인 시뮬레이션 로직 ---
+        async function playSimulation() {
+            if (isSimulating) return;
+            isSimulating = true;
+            document.getElementById('play-btn').disabled = true;
+            resetVisuals();
+
+            // [Step 1] Producer: 데이터 생성
+            if (currentTab === 'producer' || currentTab === 'broker' || currentTab === 'processor') {
+                statusText.innerText = "Generating Random Temp (20-30°C)...";
+                nodes.prod.classList.add('active');
+
+                // 랜덤 온도 생성 시뮬레이션
+                const temp = (Math.random() * 10 + 20).toFixed(1);
+                await new Promise(r => setTimeout(r, 800));
+
+                // [Step 2] Send to Kafka
+                statusText.innerText = `Sending JSON: {"temp": ${temp}}`;
+                animatePacket('path-prod-kafka', '#4CAF50');
+                await new Promise(r => setTimeout(r, 1500));
+
+                nodes.prod.classList.remove('active');
+                nodes.kafka.classList.add('active');
+                statusText.innerText = "Message Stored in Topic 'weather-readings'";
+                await new Promise(r => setTimeout(r, 800));
+
+                // 만약 Producer 탭이면 여기서 멈추거나 계속 보여줌
+                if (currentTab === 'producer') {
+                    finishSimulation();
+                    return;
+                }
+            }
+
+            // [Step 3] Kafka -> Processor
+            if (currentTab === 'broker' || currentTab === 'processor') {
+                nodes.kafka.classList.remove('active'); // Broker highlight off
+                statusText.innerText = "Faust Consuming Message...";
+
+                animatePacket('path-kafka-proc', '#2196F3');
+                await new Promise(r => setTimeout(r, 1500));
+
+                nodes.proc.classList.add('active');
+
+                if (currentTab === 'broker') {
+                    finishSimulation();
+                    return;
+                }
+            }
+
+            // [Step 4] Processor Logic (State Store & Log)
+            if (currentTab === 'processor') {
+                // State Store Interaction
+                statusText.innerText = "Updating State Table (total_sum, count)";
+                animatePacket('path-proc-store', '#9C27B0'); // 보라색 (State)
+                nodes.store.classList.add('active');
+                await new Promise(r => setTimeout(r, 1500));
+                nodes.store.classList.remove('active');
+
+                // Calculation & Log
+                statusText.innerText = "Calculating Moving Average...";
+                await new Promise(r => setTimeout(r, 500));
+
+                const temp = (Math.random() * 10 + 20).toFixed(1);
+                const avg = (Math.random() * 2 + 24).toFixed(2); // Fake average
+
+                animatePacket('path-proc-log', '#FF9800');
+                await new Promise(r => setTimeout(r, 1000));
+
+                nodes.log.classList.add('active');
+                logText.innerHTML = `[INFO] New: ${temp}°C<br><strong>[STATS] Avg: ${avg}°C</strong>`;
+
+                finishSimulation();
+            }
+        }
+
+        function animatePacket(pathId, color) {
+            // 패킷 애니메이션 재설정
+            const path = document.getElementById(pathId);
+            packet.classList.remove('animate');
+            void packet.offsetWidth; // trigger reflow
+
+            // SVG Path 좌표 따라가기 설정 (CSS offset-path 지원 브라우저 필요)
+            packet.style.offsetPath = `path('${path.getAttribute('d')}')`;
+            packet.style.background = color;
+            packet.classList.add('animate');
+        }
+
+        function finishSimulation() {
+            isSimulating = false;
+            document.getElementById('play-btn').disabled = false;
+            setTimeout(() => {
+                statusText.innerText = "Simulation Complete. Replay?";
+                // nodes.log.classList.remove('active'); // 로그는 켜두는게 나음
+            }, 1000);
+        }
+
+        // 초기 실행
+        switchTab('producer');
+    </script>
+
+</body>
+
+</html>
